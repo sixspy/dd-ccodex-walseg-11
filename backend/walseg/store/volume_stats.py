@@ -4,8 +4,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from walseg.store.repos import QuarantineRepo, SegmentRepo, VolumeRepo
+from walseg.store.repos import (
+    QuarantineRepo,
+    ReplayCommitRepo,
+    SegmentRepo,
+    VolumeRepo,
+    WindowRejectRepo,
+)
 from walseg.store.sqlite_store import SqliteStore
+
+
+def window_summary(store: SqliteStore, volume_id: int) -> dict[str, Any]:
+    lo, hi, n = ReplayCommitRepo(store).bounds(volume_id)
+    stat = WindowRejectRepo(store).stat(volume_id)
+    return {
+        "floor_lsn": lo if n else 0,
+        "head_lsn": hi,
+        "committed_pages": n,
+        "reject_count": stat["reject_count"],
+        "updated_at": stat["updated_at"],
+    }
 
 
 def volume_dashboard(store: SqliteStore, vol_key: str) -> dict[str, Any] | None:
@@ -16,6 +34,7 @@ def volume_dashboard(store: SqliteStore, vol_key: str) -> dict[str, Any] | None:
     volume_id = int(vol["id"])
     segments = SegmentRepo(store).list_for_volume(volume_id)
     quarantine = QuarantineRepo(store).list_for_volume(volume_id)
+    window = window_summary(store, volume_id)
     formal_pages = sum(int(s.get("page_count") or 0) for s in segments if s.get("formal_status") == "formal")
     mixed_pages = sum(int(s.get("page_count") or 0) for s in segments if s.get("formal_status") == "mixed")
     used = int(vol["used_pages"])
@@ -31,6 +50,10 @@ def volume_dashboard(store: SqliteStore, vol_key: str) -> dict[str, Any] | None:
         "formal_page_estimate": formal_pages,
         "mixed_page_estimate": mixed_pages,
         "quarantine_rows": len(quarantine),
+        "window_floor_lsn": window["floor_lsn"],
+        "window_head_lsn": window["head_lsn"],
+        "window_committed_pages": window["committed_pages"],
+        "window_reject_count": window["reject_count"],
         "status": vol["status"],
         "note": vol["note"],
     }

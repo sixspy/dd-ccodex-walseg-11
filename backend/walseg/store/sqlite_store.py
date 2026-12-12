@@ -16,7 +16,7 @@ class SqliteStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False)
+        conn = sqlite3.connect(self.path, timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -34,6 +34,21 @@ class SqliteStore:
         finally:
             conn.close()
 
+    @contextmanager
+    def transaction(self) -> Iterator["SqlTransaction"]:
+        """单连接写事务；BEGIN IMMEDIATE 先行占写锁，串行化同窗争用。"""
+        conn = self._connect()
+        conn.isolation_level = None
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield SqlTransaction(conn)
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
     def execute(self, sql: str, params: tuple = ()) -> None:
         with self.connection() as conn:
             conn.execute(sql, params)
@@ -47,3 +62,19 @@ class SqliteStore:
         with self.connection() as conn:
             cur = conn.execute(sql, params)
             return list(cur.fetchall())
+
+
+class SqlTransaction:
+    """与 SqliteStore 同形的读写表面，供仓储在单事务内复用。"""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: tuple = ()) -> None:
+        self._conn.execute(sql, params)
+
+    def fetchone(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+        return self._conn.execute(sql, params).fetchone()
+
+    def fetchall(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        return list(self._conn.execute(sql, params).fetchall())

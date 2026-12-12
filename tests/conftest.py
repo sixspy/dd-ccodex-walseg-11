@@ -21,5 +21,9 @@ def client(tmp_path, monkeypatch):
     db_file = tmp_path / "test.sqlite"
     monkeypatch.setenv("WALSEG_DB", str(db_file))
     monkeypatch.setenv("WALSEG_FIXTURES", str(ROOT / "fixtures"))
+    import walseg.api.deps as deps
+
+    deps._store = None  # 隔离单测：每个用例使用独立卷库
     with TestClient(app) as c:
         yield c
+    deps._store = None

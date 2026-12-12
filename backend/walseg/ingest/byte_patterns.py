@@ -47,7 +47,7 @@ _PATTERN_NOTES: list[str] = [
     "载荷空洞：游标推进出现未声明零区",
     "压缩撒谎：压缩位置位但载荷为明文",
     "分片错位：段元数据 shard 与卷册不一致",
-    "重放超窗：重做序号落在检查点窗外",
+    "重放超窗：页头序号跌出解码有效窗，甲路径当场无状态丢弃，禁覆窗内正式行",
     "槽位争用：双提交占据同一槽",
     "日志半刷：半写页却标已刷盘",
     "配额假绿：卷容量超限仍显示可投喂",
@@ -61,3 +61,11 @@ def pattern_note(index: int) -> str:
 
 def all_pattern_notes() -> list[str]:
     return list(_PATTERN_NOTES)
+
+
+# 越窗旧页压测的构造参数：用于实验台自检与回归夹具。
+REPLAY_WINDOW_STRESS = {
+    "pages_per_lane": 8,
+    "concurrent_lanes": 4,
+    "stale_lsn_base": 1,
+}

@@ -6,6 +6,7 @@ createApp({
     WalsegIngestLane: window.WalsegIngestLane,
     WalsegJournalRail: window.WalsegJournalRail,
     WalsegDecodeBench: window.WalsegDecodeBench,
+    WalsegWindowPanel: window.WalsegWindowPanel,
   },
   data() {
     return {
@@ -94,6 +95,7 @@ createApp({
         <button :class="{active: view==='ingest'}" @click="setView('ingest')">投喂</button>
         <button :class="{active: view==='journal'}" @click="setView('journal')">日志</button>
         <button :class="{active: view==='decode'}" @click="setView('decode')">解码</button>
+        <button :class="{active: view==='window'}" @click="setView('window')">窗口</button>
       </nav>
     </header>
     <main class="main">
@@ -102,7 +104,8 @@ createApp({
       <WalsegIngestLane v-show="view==='ingest'" :volumes="volumes" :selected-vol="selectedVol"
         :last-job="lastJob" @ingested="onIngested"/>
       <WalsegJournalRail v-show="view==='journal'" :entries="journal"/>
-      <WalsegDecodeBench v-show="view==='decode'" :faults="faults"/>
+      <WalsegDecodeBench v-show="view==='decode'" :faults="faults" :volumes="volumes" :selected-vol="selectedVol"/>
+      <WalsegWindowPanel v-show="view==='window'" :vol-key="selectedVol"/>
     </main>
   </div>
   <div v-else class="login-box panel">

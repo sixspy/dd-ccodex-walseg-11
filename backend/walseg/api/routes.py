@@ -12,10 +12,17 @@ from walseg.api.deps import get_auth, get_store, require_operator
 from walseg.ingest.pipeline import IngestPipeline
 from walseg.ingest.validators import validate_byte_length, validate_quota, validate_source_name
 from walseg.journal.replay import ReplayPlanner, format_journal_row
+from walseg.journal.window import WindowState, window_lamp
 from walseg.settings import SESSION_COOKIE, repo_root
 from walseg.slotbook.registry import discover_faults
-from walseg.store.repos import IngestRepo, QuarantineRepo, SegmentRepo, VolumeRepo
-from walseg.store.volume_stats import all_volume_cards, volume_dashboard
+from walseg.store.repos import (
+    IngestRepo,
+    QuarantineRepo,
+    SegmentRepo,
+    VolumeRepo,
+    WindowRejectRepo,
+)
+from walseg.store.volume_stats import all_volume_cards, volume_dashboard, window_summary
 from walseg.api.help_text import help_bundle
 from walseg.wal.record_lexicon import export_flat, lexicon_stats
 from walseg.wal.segment_scan import scan_segment_bytes, scan_to_api
@@ -81,6 +88,34 @@ def create_app() -> FastAPI:
         rows = QuarantineRepo(store).list_for_volume(int(vol["id"]))
         return {"ok": True, "items": rows}
 
+    @app.get("/api/volumes/{vol_key}/window")
+    def volume_window(vol_key: str, profile: dict = Depends(require_operator)):
+        store = get_store()
+        vol = VolumeRepo(store).by_key(vol_key)
+        if vol is None:
+            return {"ok": False, "message": "段卷不存在"}
+        volume_id = int(vol["id"])
+        summary = window_summary(store, volume_id)
+        state = WindowState(floor_lsn=summary["floor_lsn"], head_lsn=summary["head_lsn"])
+        rejects = WindowRejectRepo(store).list_for_volume(volume_id)
+        return {
+            "ok": True,
+            "window": summary,
+            "lamp": {
+                "head": window_lamp(state, summary["head_lsn"] + 1),
+                "floor": window_lamp(state, summary["floor_lsn"]),
+                "policy": "out_of_window_discard",
+            },
+            "rejects": [
+                {
+                    "page_index": row["page_index"],
+                    "lsn": row["lsn"],
+                    "reason": row["reason"],
+                }
+                for row in rejects
+            ],
+        }
+
     @app.post("/api/ingest/upload")
     async def ingest_upload(
         vol_key: str = Form(...),
@@ -115,10 +150,30 @@ def create_app() -> FastAPI:
         return {"ok": True, "job": detail}
 
     @app.post("/api/decode/preview")
-    async def decode_preview(file: UploadFile = File(...), profile: dict = Depends(require_operator)):
+    async def decode_preview(
+        vol_key: str = Form(""),
+        file: UploadFile = File(...),
+        profile: dict = Depends(require_operator),
+    ):
         raw = await file.read()
         rows = scan_segment_bytes(raw, strict_crc=True)
-        return {"ok": True, "pages": scan_to_api(rows)}
+        window = None
+        if vol_key:
+            vol = VolumeRepo(get_store()).by_key(vol_key)
+            if vol is not None:
+                summary = window_summary(get_store(), int(vol["id"]))
+                window = WindowState(floor_lsn=summary["floor_lsn"], head_lsn=summary["head_lsn"])
+        return {
+            "ok": True,
+            "window": None
+            if window is None
+            else {
+                "floor_lsn": window.floor_lsn,
+                "head_lsn": window.head_lsn,
+                "policy": "out_of_window_discard",
+            },
+            "pages": scan_to_api(rows, window),
+        }
 
     @app.get("/api/slotbook/faults")
     def slotbook_faults(profile: dict = Depends(require_operator)):

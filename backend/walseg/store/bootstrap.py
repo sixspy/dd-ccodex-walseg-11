@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 
 from walseg.settings import fixtures_dir
 from walseg.store.repos import (
     JournalRepo,
     OperatorRepo,
     QuarantineRepo,
+    ReplayCommitRepo,
     SegmentRepo,
     VolumeRepo,
 )
@@ -60,6 +60,16 @@ def ensure_seeded(store: SqliteStore) -> None:
                 seg.get("formal_status", "formal"),
             )
             journal.append(volume_id, seg["seg_no"], seg.get("last_lsn", 0), "seed_segment", seg.get("note", ""))
+            if seg.get("last_lsn"):
+                # 种子段的末序号即当前窗头，使窗外复放能被正确判定为过期。
+                ReplayCommitRepo(store).commit(
+                    volume_id,
+                    int(seg["last_lsn"]),
+                    int(seg["seg_no"]),
+                    int(seg["epoch"]),
+                    job_id=0,
+                    source_name=seg["path_label"],
+                )
     for q in payload.get("quarantine_samples", []):
         row = vol_repo.by_key(q["vol_key"])
         if row is None:

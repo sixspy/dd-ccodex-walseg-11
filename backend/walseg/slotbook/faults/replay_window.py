@@ -9,4 +9,5 @@ H3_AXIS = "拒页 vs 隔离页卷"
 
 
 def wired() -> bool:
-    return False
+    # 已接线：投喂流水线按解码有效窗判定，窗外与重复序号一律拒覆且不落载荷。
+    return True

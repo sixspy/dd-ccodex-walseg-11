@@ -89,4 +89,39 @@ CREATE TABLE IF NOT EXISTS quarantine_rows (
     created_at TEXT NOT NULL,
     FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
 );
+
+-- 窗内正式行账：只有页头序号落在当前解码有效窗内、且尚未入卷的页才写入。
+-- 窗上下界直接由此表 min/max lsn 推导，避免窗状态与正式账两处漂移。
+CREATE TABLE IF NOT EXISTS replay_commits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    volume_id INTEGER NOT NULL,
+    lsn INTEGER NOT NULL,
+    seg_no INTEGER NOT NULL,
+    epoch INTEGER NOT NULL,
+    job_id INTEGER NOT NULL,
+    source_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(volume_id) REFERENCES segment_volumes(id),
+    UNIQUE(volume_id, lsn)
+);
+
+-- 窗外拒止廊：只留页号与序号，不存旧页原始字节（甲路径：无状态丢弃）。
+CREATE TABLE IF NOT EXISTS window_reject_rows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    volume_id INTEGER NOT NULL,
+    page_index INTEGER NOT NULL,
+    lsn INTEGER,
+    reason TEXT NOT NULL,
+    job_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
+);
+
+-- 窗外拒止计数：单调递增，窗内正式段被拒止时也不回落。
+CREATE TABLE IF NOT EXISTS replay_window_stats (
+    volume_id INTEGER PRIMARY KEY,
+    reject_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
+);
 """

@@ -192,3 +192,90 @@ class QuarantineRepo:
             (volume_id,),
         )
         return [dict(row) for row in rows]
+
+
+class ReplayCommitRepo:
+    """窗内正式行账。
+
+    窗上下界只从这里推导：floor 取已入卷最大序号之前仍被保留的检查点下沿，
+    head 取已入卷最大序号。写入以 (volume_id, lsn) 唯一约束兜底。
+    """
+
+    def __init__(self, store) -> None:
+        self.store = store
+
+    def bounds(self, volume_id: int) -> tuple[int, int, int]:
+        row = self.store.fetchone(
+            "SELECT MIN(lsn) AS lo, MAX(lsn) AS hi, COUNT(*) AS n FROM replay_commits WHERE volume_id = ?",
+            (volume_id,),
+        )
+        if row is None or not row["n"]:
+            return 0, 0, 0
+        return int(row["lo"]), int(row["hi"]), int(row["n"])
+
+    def already_applied(self, volume_id: int, lsn: int) -> bool:
+        row = self.store.fetchone(
+            "SELECT 1 AS hit FROM replay_commits WHERE volume_id = ? AND lsn = ?",
+            (volume_id, lsn),
+        )
+        return row is not None
+
+    def commit(self, volume_id: int, lsn: int, seg_no: int, epoch: int, job_id: int, source_name: str) -> None:
+        self.store.execute(
+            """
+            INSERT INTO replay_commits(volume_id, lsn, seg_no, epoch, job_id, source_name, created_at)
+            VALUES (?,?,?,?,?,?,?)
+            """,
+            (volume_id, lsn, seg_no, epoch, job_id, source_name, utc_now()),
+        )
+
+    def list_for_volume(self, volume_id: int) -> list[dict[str, Any]]:
+        rows = self.store.fetchall(
+            "SELECT * FROM replay_commits WHERE volume_id = ? ORDER BY lsn",
+            (volume_id,),
+        )
+        return [dict(row) for row in rows]
+
+
+class WindowRejectRepo:
+    """窗外拒止廊：只记页号、序号与原因，不落旧页载荷。"""
+
+    def __init__(self, store) -> None:
+        self.store = store
+
+    def add(self, volume_id: int, page_index: int, lsn: int | None, reason: str, job_id: int) -> None:
+        self.store.execute(
+            """
+            INSERT INTO window_reject_rows(volume_id, page_index, lsn, reason, job_id, created_at)
+            VALUES (?,?,?,?,?,?)
+            """,
+            (volume_id, page_index, lsn, reason, job_id, utc_now()),
+        )
+
+    def list_for_volume(self, volume_id: int) -> list[dict[str, Any]]:
+        rows = self.store.fetchall(
+            "SELECT * FROM window_reject_rows WHERE volume_id = ? ORDER BY id DESC",
+            (volume_id,),
+        )
+        return [dict(row) for row in rows]
+
+    def bump_stat(self, volume_id: int, delta: int) -> None:
+        self.store.execute(
+            """
+            INSERT INTO replay_window_stats(volume_id, reject_count, updated_at)
+            VALUES (?,?,?)
+            ON CONFLICT(volume_id) DO UPDATE SET
+                reject_count = reject_count + excluded.reject_count,
+                updated_at = excluded.updated_at
+            """,
+            (volume_id, delta, utc_now()),
+        )
+
+    def stat(self, volume_id: int) -> dict[str, Any]:
+        row = self.store.fetchone(
+            "SELECT reject_count, updated_at FROM replay_window_stats WHERE volume_id = ?",
+            (volume_id,),
+        )
+        if row is None:
+            return {"reject_count": 0, "updated_at": None}
+        return {"reject_count": int(row["reject_count"]), "updated_at": row["updated_at"]}
